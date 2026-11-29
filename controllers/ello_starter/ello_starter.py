@@ -281,8 +281,17 @@ def main():
                 # Check center 3 sensors at 0.165m clearance so slight offset never misses straight path
                 strict_straight = has_straight
 
-                # Simple 90-degree bend: no straight continuation and only one lateral direction
-                is_bend = (not strict_straight) and (candidate_left != candidate_right)
+                # Never misclassify an already-mapped junction or obstacle-return junction as a 90-deg bend
+                existing_node_nearby = any(
+                    math.hypot(n.x - odom_x, n.y - odom_y) < maze.cluster_radius
+                    for n in maze.nodes
+                )
+                is_bend = (
+                    (not existing_node_nearby)
+                    and (not returning_from_dead_end)
+                    and (not strict_straight)
+                    and (candidate_left != candidate_right)
+                )
 
                 if is_bend:
                     turn_left = candidate_left
@@ -304,14 +313,13 @@ def main():
                     returning_from_dead_end = False
                 else:
                     maze.connect(prev_node_id, depart_dir_from_prev_node, curr_node.id, cardinal_heading)
-
-                if candidate_left:
-                    curr_node.add_exit((cardinal_heading + 1) % 4)
-                if strict_straight:
-                    curr_node.add_exit(cardinal_heading)
-                if candidate_right:
-                    curr_node.add_exit((cardinal_heading + 3) % 4)
-                curr_node.add_exit((cardinal_heading + 2) % 4)
+                    if candidate_left:
+                        curr_node.add_exit((cardinal_heading + 1) % 4)
+                    if strict_straight:
+                        curr_node.add_exit(cardinal_heading)
+                    if candidate_right:
+                        curr_node.add_exit((cardinal_heading + 3) % 4)
+                    curr_node.add_exit((cardinal_heading + 2) % 4)
 
                 chosen_cardinal = maze.choose_next_direction(curr_node.id, cardinal_heading, current_target)
 

@@ -72,9 +72,10 @@ def process_ir_array(ir_sensors):
     else:
         line_error = None
         
-    # Branch detection
-    left_branch = (ir_vals[0] < config.IR_LINE_THRESHOLD or ir_vals[1] < config.IR_LINE_THRESHOLD)
-    right_branch = (ir_vals[5] < config.IR_LINE_THRESHOLD or ir_vals[6] < config.IR_LINE_THRESHOLD)
+    # Branch detection: require BOTH outer sensors (5cm and 7.5cm out) so a slight
+    # wobble on the central 4cm line never false-triggers a perpendicular branch
+    left_branch = (ir_vals[0] < config.IR_LINE_THRESHOLD and ir_vals[1] < config.IR_LINE_THRESHOLD)
+    right_branch = (ir_vals[5] < config.IR_LINE_THRESHOLD and ir_vals[6] < config.IR_LINE_THRESHOLD)
     straight_present = (ir_vals[2] < config.IR_LINE_THRESHOLD or 
                         ir_vals[3] < config.IR_LINE_THRESHOLD or 
                         ir_vals[4] < config.IR_LINE_THRESHOLD)
