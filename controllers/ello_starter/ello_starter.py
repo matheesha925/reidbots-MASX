@@ -356,11 +356,18 @@ def main():
                 config.WHEEL_RADIUS * ((curr_r_enc - state_start_enc[1]) - (curr_l_enc - state_start_enc[0])) / config.AXLE_TRACK
             )
 
-            min_ratio = 0.94 if target_turn_angle > 2.5 else 0.88
-            line_reacquired = (
-                angle_turned > (target_turn_angle * min_ratio)
-                and ir_vals[3] < config.IR_LINE_THRESHOLD
-            )
+            if target_turn_angle > 2.5:
+                # 180-deg turn: robot is already centered on line; wait until ~169 deg and center sensor locks
+                line_reacquired = (
+                    angle_turned > (target_turn_angle * 0.94)
+                    and ir_vals[3] < config.IR_LINE_THRESHOLD
+                )
+            else:
+                # 90-deg turn: wait until ~79 deg, allow center 3 sensors to catch line after 0.035m junction offset
+                line_reacquired = (
+                    angle_turned > (target_turn_angle * 0.88)
+                    and (ir_vals[2] < config.IR_LINE_THRESHOLD or ir_vals[3] < config.IR_LINE_THRESHOLD or ir_vals[4] < config.IR_LINE_THRESHOLD)
+                )
             overshot_turn = angle_turned > (target_turn_angle + 0.35)
 
             if line_reacquired or overshot_turn:
