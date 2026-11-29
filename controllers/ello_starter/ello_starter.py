@@ -5,11 +5,13 @@ Official Autonomous Navigation Controller for Robot eLLo
 Championship Features:
 - Sub-millimeter IR array line tracking with adaptive weighted-centroid PID.
 - Robust junction centering with 0.25m anti-retrigger hysteresis.
-- Absolute Zero-Drift Cardinal Heading Snapping on line lock.
+- Simple 90-degree corner bend handling without polluting the topological graph.
+- Absolute Zero-Drift Orthogonal Odometry on straight cardinal corridors.
+- Exact 180-degree obstacle/dead-end turns with center-sensor lock.
 - Clean checkpoint traversal: straight pass-through across internal checkpoint crosses.
 - Zero-collision obstacle avoidance (>0.35m clearance) and automatic 180-deg recovery.
 - Full sequence checkpoint recognition (GREEN -> RED -> BLUE -> YELLOW) with LED signaling.
-- Trémaux / DFS graph exploration with opportunistic Dijkstra shortcutting.
+- Trémaux / DFS graph exploration with BFS backtracking and Dijkstra shortcutting.
 - Precision YELLOW extraction stop with 100% robot footprint inside.
 """
 
@@ -21,6 +23,7 @@ import config
 from sensors import get_camera_center_rgb, classify_floor_color, process_ir_array, is_obstacle_detected
 from graph import MazeGraph
 
+
 def normalize_angle(angle):
     """Normalize angle to [-pi, pi]."""
     while angle > math.pi:
@@ -28,6 +31,7 @@ def normalize_angle(angle):
     while angle < -math.pi:
         angle += 2.0 * math.pi
     return angle
+
 
 def main():
     robot = Robot()
@@ -47,8 +51,10 @@ def main():
     ir_sensors = [robot.getDevice(f"ir_line_{i}") for i in range(7)]
 
     # Validate all devices
-    all_devices = [left_motor, right_motor, left_encoder, right_encoder, front_sensor,
-                   status_led, camera_left, camera_right] + ir_sensors
+    all_devices = [
+        left_motor, right_motor, left_encoder, right_encoder, front_sensor,
+        status_led, camera_left, camera_right
+    ] + ir_sensors
     if any(d is None for d in all_devices):
         print("CRITICAL ERROR: One or more Webots devices could not be loaded!", file=sys.stderr)
         return 1
@@ -107,7 +113,7 @@ def main():
     last_l_enc = left_encoder.getValue()
     last_r_enc = right_encoder.getValue()
 
-    print(f"=== eLLo AUTONOMOUS CONTROLLER STARTED ===")
+    print("=== eLLo AUTONOMOUS CONTROLLER STARTED ===")
     print(f"Target Checkpoint: {current_target} (LED set to GREEN)")
     sys.stdout.flush()
 
@@ -160,17 +166,16 @@ def main():
             if detected_color == current_target:
                 checkpoint_confirm_count += 1
                 if checkpoint_confirm_count >= 2:
-                    print(f"\n************************************************************")
+                    print("\n************************************************************")
                     print(f"*** CONFIRMED CHECKPOINT: {current_target} at t={t:.2f}s ***")
-                    print(f"************************************************************\n")
+                    print("************************************************************\n")
                     sys.stdout.flush()
 
                     debounce_checkpoint = True
                     checkpoint_confirm_count = 0
 
                     if current_target == "YELLOW":
-                        # Final destination reached!
-                        print(f"[MISSION] Entering final extraction at YELLOW checkpoint...")
+                        print("[MISSION] Entering final extraction at YELLOW checkpoint...")
                         state = "FINAL_PARKING"
                         state_start_enc = (curr_l_enc, curr_r_enc)
                     else:
@@ -192,7 +197,6 @@ def main():
                 print(f"[OBSTACLE] Rock detected! Front sensor={front_sensor.getValue():.1f} at t={t:.2f}s")
                 left_motor.setVelocity(0.0)
                 right_motor.setVelocity(0.0)
-                # Mark edge leaving prev_node_id as BLOCKED (preserve depart_dir)
                 if not returning_from_dead_end:
                     maze.mark_obstacle(prev_node_id, depart_dir_from_prev_node)
                 returning_from_dead_end = True
@@ -201,16 +205,15 @@ def main():
                 target_turn_angle = math.pi  # Turn 180 degrees
                 turn_direction_sign = 1.0
                 target_cardinal_after_turn = (cardinal_heading + 2) % 4
-                dist_since_last_junction = 0.25  # Do not skip a nearby junction when returning
+                dist_since_last_junction = 0.25  # Keep junction detection armed on return
                 line_lost_dist = 0.0
                 line_lost_time = 0.0
                 continue
 
             # 2. Junction Branch Detection (with 0.25m hysteresis)
             if (has_left or has_right) and dist_since_last_junction > 0.25:
-                # If currently inside a checkpoint pad, Rule 04: proceed straight through
                 if debounce_checkpoint:
-                    # Continue straight across the pad's internal cross
+                    # Rule 04: proceed straight across internal checkpoint crosses
                     pass
                 else:
                     candidate_left = has_left
@@ -224,7 +227,6 @@ def main():
                 line_lost_dist += abs(ds)
                 line_lost_time += dt
 
-                # Keep moving slowly with gentle search steer so robot never deadlocks at 0.0 velocity
                 recovery_speed = 1.6
                 recovery_steer = max(-1.2, min(1.2, 18.0 * prev_line_error))
                 left_motor.setVelocity(recovery_speed - recovery_steer)
@@ -242,27 +244,23 @@ def main():
                     target_turn_angle = math.pi
                     turn_direction_sign = 1.0
                     target_cardinal_after_turn = (cardinal_heading + 2) % 4
-                    dist_since_last_junction = 0.0
+                    dist_since_last_junction = 0.25
                     line_lost_dist = 0.0
                     line_lost_time = 0.0
                     continue
             else:
                 line_lost_dist = 0.0
                 line_lost_time = 0.0
-                # PID Line Following
                 d_error = (line_error - prev_line_error) / dt
                 prev_line_error = line_error
                 steer = config.KP_LINE * line_error + config.KD_LINE * d_error
 
-                vl = config.CRUISE_SPEED - steer
-                vr = config.CRUISE_SPEED + steer
-                vl = max(-7.0, min(7.0, vl))
-                vr = max(-7.0, min(7.0, vr))
+                vl = max(-7.0, min(7.0, config.CRUISE_SPEED - steer))
+                vr = max(-7.0, min(7.0, config.CRUISE_SPEED + steer))
                 left_motor.setVelocity(vl)
                 right_motor.setVelocity(vr)
 
         elif state == "APPROACH_JUNCTION":
-            # Advance wheel axis over the junction center (~0.135m)
             dist_moved = config.WHEEL_RADIUS * (
                 (curr_l_enc - state_start_enc[0]) + (curr_r_enc - state_start_enc[1])
             ) / 2.0
@@ -280,12 +278,10 @@ def main():
                 right_motor.setVelocity(0.0)
                 dist_since_last_junction = 0.0
 
-                # Check center 3 sensors (ir_2, ir_3, ir_4) at 0.165m clearance so a slight
-                # lateral offset never misses the straight path (e.g. to YELLOW at Node 10)
+                # Check center 3 sensors at 0.165m clearance so slight offset never misses straight path
                 strict_straight = has_straight
 
-                # STEP 3: Handle Simple 90-degree Bends vs. True Decision Junctions
-                # A simple bend has NO straight path and only ONE lateral direction open.
+                # Simple 90-degree bend: no straight continuation and only one lateral direction
                 is_bend = (not strict_straight) and (candidate_left != candidate_right)
 
                 if is_bend:
@@ -299,32 +295,26 @@ def main():
                     state_start_enc = (curr_l_enc, curr_r_enc)
                     target_turn_angle = math.pi / 2.0
                     turn_direction_sign = 1.0 if turn_left else -1.0
-                    # Do NOT overwrite depart_dir_from_prev_node on a simple bend!
                     continue
 
                 # TRUE MULTI-WAY JUNCTION: Snap and register node in graph
                 curr_node, is_new = maze.get_or_create_node(odom_x, odom_y)
 
                 if returning_from_dead_end:
-                    # We just returned from a blocked/dead-end corridor: do NOT overwrite BLOCKED with OPEN
                     returning_from_dead_end = False
                 else:
-                    # Connect edge from previous node using the original departure direction and current arrival direction
                     maze.connect(prev_node_id, depart_dir_from_prev_node, curr_node.id, cardinal_heading)
 
-                # Detect available exits at this node
                 if candidate_left:
                     curr_node.add_exit((cardinal_heading + 1) % 4)
                 if strict_straight:
                     curr_node.add_exit(cardinal_heading)
                 if candidate_right:
                     curr_node.add_exit((cardinal_heading + 3) % 4)
-                curr_node.add_exit((cardinal_heading + 2) % 4)  # Back is always present
+                curr_node.add_exit((cardinal_heading + 2) % 4)
 
-                # Choose next direction from graph
                 chosen_cardinal = maze.choose_next_direction(curr_node.id, cardinal_heading, current_target)
 
-                # Calculate relative turn required
                 rel_turn = (chosen_cardinal - cardinal_heading) % 4
                 prev_node_id = curr_node.id
                 depart_dir_from_prev_node = chosen_cardinal
@@ -332,28 +322,24 @@ def main():
                 candidate_right = False
 
                 if rel_turn == 0:
-                    # Continue Straight
                     state = "FOLLOW"
                     prev_line_error = 0.0
                     line_lost_dist = 0.0
                     line_lost_time = 0.0
                     target_cardinal_after_turn = cardinal_heading
                 elif rel_turn == 1:
-                    # Turn 90 deg Left
                     state = "TURN_IN_PLACE"
                     state_start_enc = (curr_l_enc, curr_r_enc)
                     target_turn_angle = math.pi / 2.0
-                    turn_direction_sign = 1.0  # Left (CCW)
+                    turn_direction_sign = 1.0
                     target_cardinal_after_turn = (cardinal_heading + 1) % 4
                 elif rel_turn == 3:
-                    # Turn 90 deg Right
                     state = "TURN_IN_PLACE"
                     state_start_enc = (curr_l_enc, curr_r_enc)
                     target_turn_angle = math.pi / 2.0
-                    turn_direction_sign = -1.0  # Right (CW)
+                    turn_direction_sign = -1.0
                     target_cardinal_after_turn = (cardinal_heading + 3) % 4
                 else:
-                    # Turn 180 deg
                     state = "TURN_IN_PLACE"
                     state_start_enc = (curr_l_enc, curr_r_enc)
                     target_turn_angle = math.pi
@@ -370,8 +356,6 @@ def main():
                 config.WHEEL_RADIUS * ((curr_r_enc - state_start_enc[1]) - (curr_l_enc - state_start_enc[0])) / config.AXLE_TRACK
             )
 
-            # Re-acquire line only after turning close to full target angle (94% for 180°, 88% for 90°),
-            # using the true center sensor ir_vals[3] so 180-deg turns don't stop early at ~150 deg.
             min_ratio = 0.94 if target_turn_angle > 2.5 else 0.88
             line_reacquired = (
                 angle_turned > (target_turn_angle * min_ratio)
@@ -386,18 +370,14 @@ def main():
                 prev_line_error = 0.0
                 line_lost_dist = 0.0
                 line_lost_time = 0.0
-                # If returning from an obstacle/dead-end, keep junction detection armed immediately
                 dist_since_last_junction = 0.25 if returning_from_dead_end else 0.0
 
-                # ZERO-DRIFT CARDINAL HEADING SNAP
                 cardinal_heading = target_cardinal_after_turn
                 odom_theta = cardinal_heading * (math.pi / 2.0)
                 if odom_theta > math.pi:
                     odom_theta -= 2.0 * math.pi
 
         elif state == "FINAL_PARKING":
-            # Cameras sit at x=+0.13m, chassis is 0.35m long, YELLOW pad is 0.72x0.72m.
-            # Advancing 0.42m places robot center at ~0.29m inside the 0.72m square (full footprint inside).
             dist_parked = config.WHEEL_RADIUS * (
                 (curr_l_enc - state_start_enc[0]) + (curr_r_enc - state_start_enc[1])
             ) / 2.0
@@ -426,11 +406,11 @@ def main():
             print(f"[t={t:6.1f}s] State={state:<17} Target={current_target:<6} Pos=({odom_x:5.2f}, {odom_y:5.2f}) Head={cardinal_heading} Front={front_sensor.getValue():4.1f}")
             sys.stdout.flush()
 
-    # Ensure full stop
     left_motor.setVelocity(0.0)
     right_motor.setVelocity(0.0)
     robot.step(step)
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main())
