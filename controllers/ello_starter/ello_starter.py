@@ -321,7 +321,7 @@ def main():
             )
 
             # Re-acquire line after turning sufficient angle
-            if angle_turned > (target_turn_angle * 0.65):
+            if angle_turned > (target_turn_angle * 0.85):
                 # Lock onto line when center sensors see black
                 if ir_vals[3] < config.IR_LINE_THRESHOLD or ir_vals[2] < config.IR_LINE_THRESHOLD or ir_vals[4] < config.IR_LINE_THRESHOLD:
                     left_motor.setVelocity(0.0)
