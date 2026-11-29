@@ -212,7 +212,7 @@ def main():
             # 3. Dead-end Detection Check
             if line_error is None:
                 line_lost_dist += ds
-                if line_lost_dist > 0.15:
+                if line_lost_dist > 0.40:
                     print(f"[DEAD_END] Line terminated without junction at t={t:.2f}s. Backtracking...")
                     left_motor.setVelocity(0.0)
                     right_motor.setVelocity(0.0)

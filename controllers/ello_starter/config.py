@@ -23,9 +23,9 @@ OBSTACLE_DISTANCE_THRESHOLD = 160.0  # Triggers at ~0.42 m clearance, safe stop
 # Line Following PID
 KP_LINE = 40.0
 KD_LINE = 10.0
-CRUISE_SPEED = 3.8         # rad/s (~0.38 m/s linear)
+CRUISE_SPEED = 3.2         # rad/s (~0.38 m/s linear)
 ALIGN_SPEED = 2.2          # rad/s while aligning to junction center
-TURN_SPEED = 2.4           # rad/s while pivoting in place
+TURN_SPEED = 2.0           # rad/s while pivoting in place
 
 # Checkpoint Colors & LED Hex Codes
 LED_COLORS = {
